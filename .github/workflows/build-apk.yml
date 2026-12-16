@@ -2,6 +2,8 @@ name: Build APK arm64
 
 # Taruh file .zip proyek (mis. NuvioMobile-1_0_1-network-shortcut.zip) di root repo.
 # Workflow jalan otomatis saat ada .zip yang di-push, atau manual lewat "Run workflow".
+# Kalau ada lebih dari satu .zip di root, isi nama zip-nya saat Run workflow
+# supaya tidak salah pilih (waktu modifikasi file di checkout tidak bisa diandalkan).
 on:
   push:
     paths:
@@ -9,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       zip_name:
-        description: "Nama file zip di root repo (kosongkan = zip terbaru)"
+        description: "Nama file zip di root repo (kosongkan kalau cuma ada satu zip)"
         required: false
         default: ""
       minify:
@@ -44,17 +46,45 @@ jobs:
         run: |
           set -euo pipefail
           zip_file="${ZIP_INPUT:-}"
-          if [ -z "$zip_file" ]; then
-            zip_file="$(ls -t ./*.zip 2>/dev/null | head -n 1 || true)"
+
+          if [ -n "$zip_file" ]; then
+            # Nama zip harus file di root repo, bukan path.
+            case "$zip_file" in
+              */*|*\\*)
+                echo "Nama zip tidak boleh mengandung path: $zip_file" >&2
+                exit 1
+                ;;
+            esac
+            if [ ! -f "$zip_file" ]; then
+              echo "File zip tidak ditemukan di root repo: $zip_file" >&2
+              ls -1 ./*.zip 2>/dev/null >&2 || true
+              exit 1
+            fi
+          else
+            mapfile -t zips < <(ls -1 ./*.zip 2>/dev/null || true)
+            if [ "${#zips[@]}" -eq 1 ]; then
+              zip_file="${zips[0]}"
+            elif [ "${#zips[@]}" -gt 1 ]; then
+              echo "Ada ${#zips[@]} file zip di root repo:" >&2
+              printf '  %s\n' "${zips[@]}" >&2
+              echo "Jalankan ulang lewat Run workflow dan isi nama zip yang mau dipakai." >&2
+              exit 1
+            fi
           fi
 
-          if [ -n "$zip_file" ] && [ -f "$zip_file" ]; then
+          if [ -n "$zip_file" ]; then
             echo "Mengekstrak: $zip_file"
             extract_dir="${RUNNER_TEMP}/project"
             rm -rf "$extract_dir"
             mkdir -p "$extract_dir"
             unzip -o -q "$zip_file" -d "$extract_dir"
-            gradlew_path="$(find "$extract_dir" -maxdepth 3 -name gradlew -print -quit)"
+            # Pilih gradlew paling dangkal kalau ada lebih dari satu.
+            gradlew_path="$(find "$extract_dir" -maxdepth 3 -name gradlew -print \
+              | awk -F/ '{print NF, $0}' | sort -n | head -n 1 | cut -d' ' -f2-)"
+            if [ -z "$gradlew_path" ]; then
+              echo "gradlew tidak ditemukan di dalam zip (maks. 3 level)." >&2
+              exit 1
+            fi
             project_dir="$(dirname "$gradlew_path")"
           elif [ -f ./gradlew ]; then
             echo "Tidak ada zip, memakai isi repo."
@@ -64,12 +94,9 @@ jobs:
             exit 1
           fi
 
-          if [ ! -f "$project_dir/gradlew" ]; then
-            echo "gradlew tidak ditemukan di dalam zip." >&2
-            exit 1
-          fi
           chmod +x "$project_dir/gradlew"
           echo "PROJECT_DIR=$project_dir" >> "$GITHUB_ENV"
+          echo "ZIP_USED=${zip_file:-isi repo}" >> "$GITHUB_ENV"
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -84,8 +111,31 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set -euo pipefail
-          grep -q 'include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")' androidApp/build.gradle.kts
-          sed -i 's/include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")/include("arm64-v8a")/' androidApp/build.gradle.kts
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          path = Path("androidApp/build.gradle.kts")
+          if not path.is_file():
+              sys.exit("androidApp/build.gradle.kts tidak ditemukan.")
+          text = path.read_text()
+
+          # Cocokkan include(...) berisi daftar ABI apa pun urutan/spasinya,
+          # selama arm64-v8a termasuk di dalamnya.
+          pattern = re.compile(
+              r'include\s*\(\s*(?:"(?:armeabi-v7a|arm64-v8a|x86|x86_64)"\s*,?\s*)+\)'
+          )
+          matches = [m for m in pattern.finditer(text) if "arm64-v8a" in m.group(0)]
+          if not matches:
+              sys.exit(
+                  "Baris include(...) daftar ABI tidak ditemukan di "
+                  "androidApp/build.gradle.kts. Cek format abiFilters/splits-nya."
+              )
+          for m in reversed(matches):
+              text = text[: m.start()] + 'include("arm64-v8a")' + text[m.end() :]
+          path.write_text(text)
+          print(f"{len(matches)} baris include ABI diubah jadi arm64-v8a saja.")
+          PY
 
       - name: Siapkan properties dan signing
         working-directory: ${{ env.PROJECT_DIR }}
@@ -103,11 +153,21 @@ jobs:
 
           keystore="${RUNNER_TEMP}/signing.jks"
           if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ]; then
+            if [ -z "${LOCAL_PROPERTIES_BASE64:-}" ]; then
+              echo "Secret NUVIO_RELEASE_KEYSTORE_BASE64 ada, tapi NUVIO_LOCAL_PROPERTIES_BASE64 kosong." >&2
+              echo "Password keystore-nya ada di local.properties, jadi pasang kedua secret itu." >&2
+              exit 1
+            fi
             # Keystore rilis sendiri dari secret (password ada di NUVIO_LOCAL_PROPERTIES_BASE64).
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
             printf '\nNUVIO_RELEASE_STORE_FILE=%s\n' "$keystore" >> local.properties
+            echo "SIGNING_MODE=keystore rilis dari secret (stabil)" >> "$GITHUB_ENV"
           else
             # Tanpa secret: debug keystore standar Android (password "android") supaya APK bisa diinstal.
+            # Keystore ini dibuat baru SETIAP build, jadi tanda tangan APK berubah tiap kali
+            # dan APK lama harus di-uninstall dulu sebelum instal yang baru.
+            echo "::warning::Secret keystore belum dipasang. APK ditandatangani debug keystore baru, tanda tangannya berubah setiap build, jadi APK lama harus di-uninstall dulu (data aplikasi hilang)."
+            sed -i -E '/^[[:space:]]*NUVIO_RELEASE_(STORE_PASSWORD|KEY_ALIAS|KEY_PASSWORD)[[:space:]]*=/d' local.properties
             keytool -genkeypair -keystore "$keystore" -storepass android -keypass android \
               -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
@@ -117,6 +177,7 @@ jobs:
               printf 'NUVIO_RELEASE_KEY_ALIAS=androiddebugkey\n'
               printf 'NUVIO_RELEASE_KEY_PASSWORD=android\n'
             } >> local.properties
+            echo "SIGNING_MODE=debug keystore baru (berubah tiap build)" >> "$GITHUB_ENV"
           fi
 
       - name: Build release arm64-v8a
@@ -134,14 +195,26 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set -euo pipefail
-          apk="$(find androidApp/build/outputs/apk/full/release -name '*arm64-v8a*.apk' -print -quit)"
-          if [ -z "$apk" ]; then
+          mapfile -t apks < <(find androidApp/build/outputs/apk/full/release -name '*arm64-v8a*.apk' | sort)
+          if [ "${#apks[@]}" -eq 0 ]; then
             echo "APK arm64-v8a tidak ditemukan:" >&2
             find androidApp/build/outputs -name '*.apk' >&2 || true
             exit 1
           fi
-          cp "$apk" "${RUNNER_TEMP}/Nuvio-arm64-v8a.apk"
+          if [ "${#apks[@]}" -gt 1 ]; then
+            echo "::warning::Ada ${#apks[@]} APK arm64-v8a, yang diunggah yang pertama: ${apks[0]}"
+            printf '  %s\n' "${apks[@]}"
+          fi
+          cp "${apks[0]}" "${RUNNER_TEMP}/Nuvio-arm64-v8a.apk"
           ls -lh "${RUNNER_TEMP}/Nuvio-arm64-v8a.apk"
+          {
+            echo "### Build APK arm64"
+            echo ""
+            echo "- Zip: \`${ZIP_USED}\`"
+            echo "- Signing: ${SIGNING_MODE}"
+            echo "- APK: \`Nuvio-arm64-v8a.apk\` ($(stat -c%s "${RUNNER_TEMP}/Nuvio-arm64-v8a.apk") byte)"
+            echo "- SHA-256: \`$(sha256sum "${RUNNER_TEMP}/Nuvio-arm64-v8a.apk" | cut -d' ' -f1)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # archive: false = APK diunggah langsung, tidak dibungkus zip artifact.
       - name: Upload APK
