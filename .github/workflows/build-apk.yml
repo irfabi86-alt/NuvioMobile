@@ -22,6 +22,14 @@ on:
           - "true"
           - "false"
         default: "true"
+      require_official_server:
+        description: "Wajibkan konfigurasi server resmi (matikan hanya untuk build tanpa login server resmi)"
+        required: false
+        type: choice
+        options:
+          - "true"
+          - "false"
+        default: "true"
 
 permissions:
   contents: read
@@ -180,10 +188,33 @@ jobs:
             echo "SIGNING_MODE=debug keystore baru (berubah tiap build)" >> "$GITHUB_ENV"
           fi
 
+      - name: Cek konfigurasi server resmi
+        env:
+          REQUIRE_OFFICIAL_SERVER: ${{ inputs.require_official_server || 'true' }}
+          NUVIO_SUPABASE_URL: ${{ secrets.NUVIO_SUPABASE_URL }}
+          NUVIO_SUPABASE_ANON_KEY: ${{ secrets.NUVIO_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${NUVIO_SUPABASE_URL:-}" ] && [ -n "${NUVIO_SUPABASE_ANON_KEY:-}" ]; then
+            echo "SERVER_MODE=server resmi (konfigurasi dari GitHub Secrets)" >> "$GITHUB_ENV"
+          elif [ "$REQUIRE_OFFICIAL_SERVER" = "true" ]; then
+            echo "Konfigurasi server resmi belum lengkap." >&2
+            echo "Pasang GitHub Secrets NUVIO_SUPABASE_URL dan NUVIO_SUPABASE_ANON_KEY" >&2
+            echo "(publishable/anon key saja, jangan service_role), lalu jalankan ulang." >&2
+            echo "Atau jalankan manual dengan require_official_server=false untuk build tanpa login server resmi." >&2
+            exit 1
+          else
+            echo "::warning::Konfigurasi server resmi kosong. APK ini tidak bisa login ke server resmi; hanya mode tanpa akun/server custom."
+            echo "SERVER_MODE=tanpa konfigurasi server resmi" >> "$GITHUB_ENV"
+          fi
+
       - name: Build release arm64-v8a
         working-directory: ${{ env.PROJECT_DIR }}
         env:
           MINIFY: ${{ inputs.minify || 'true' }}
+          NUVIO_SUPABASE_URL: ${{ secrets.NUVIO_SUPABASE_URL }}
+          NUVIO_SUPABASE_ANON_KEY: ${{ secrets.NUVIO_SUPABASE_ANON_KEY }}
+          NUVIO_SUPABASE_FALLBACK_URL: ${{ secrets.NUVIO_SUPABASE_FALLBACK_URL }}
         run: >
           ./gradlew :androidApp:assembleFullRelease
           -Pnuvio.android.distribution=full
@@ -212,6 +243,7 @@ jobs:
             echo ""
             echo "- Zip: \`${ZIP_USED}\`"
             echo "- Signing: ${SIGNING_MODE}"
+            echo "- Server: ${SERVER_MODE:-tidak diketahui}"
             echo "- APK: \`Nuvio-arm64-v8a.apk\` ($(stat -c%s "${RUNNER_TEMP}/Nuvio-arm64-v8a.apk") byte)"
             echo "- SHA-256: \`$(sha256sum "${RUNNER_TEMP}/Nuvio-arm64-v8a.apk" | cut -d' ' -f1)\`"
           } >> "$GITHUB_STEP_SUMMARY"
