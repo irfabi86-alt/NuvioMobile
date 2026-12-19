@@ -150,6 +150,12 @@ jobs:
         env:
           LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.NUVIO_RELEASE_KEYSTORE_BASE64 }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
+          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
+          MDBLIST_CLIENT_ID: ${{ secrets.MDBLIST_CLIENT_ID }}
+          PREMIUMIZE_CLIENT_ID: ${{ secrets.PREMIUMIZE_CLIENT_ID }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           set -euo pipefail
           if [ -n "${LOCAL_PROPERTIES_BASE64:-}" ]; then
@@ -159,6 +165,22 @@ jobs:
             touch local.properties
           fi
 
+          # Konfigurasi integrasi dari GitHub Secrets (kosong = fitur integrasi itu nonaktif).
+          # Nilai tidak pernah dicetak ke log; ringkasan hanya menyebut nama yang terpasang.
+          INTEGRATIONS=""
+          for key in TRAKT_CLIENT_ID TRAKT_CLIENT_SECRET SIMKL_CLIENT_ID MDBLIST_CLIENT_ID PREMIUMIZE_CLIENT_ID TMDB_API_KEY; do
+            value="${!key:-}"
+            if [ -n "$value" ]; then
+              # Hapus baris lama dengan kunci yang sama supaya tidak dobel.
+              sed -i -E "/^[[:space:]]*${key}[[:space:]]*=/d" local.properties
+              printf '%s=%s\n' "$key" "$value" >> local.properties
+              INTEGRATIONS="${INTEGRATIONS:+$INTEGRATIONS, }$key"
+            fi
+          done
+          echo "INTEGRATIONS=${INTEGRATIONS:-tidak ada}" >> "$GITHUB_ENV"
+          if [ -z "$INTEGRATIONS" ]; then
+            echo "::warning::Tidak ada secret integrasi (Trakt/Simkl/MDBList/Premiumize/TMDB). Fitur connect integrasi akan nonaktif di APK ini."
+          fi
           keystore="${RUNNER_TEMP}/signing.jks"
           if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ]; then
             if [ -z "${LOCAL_PROPERTIES_BASE64:-}" ]; then
@@ -244,6 +266,7 @@ jobs:
             echo "- Zip: \`${ZIP_USED}\`"
             echo "- Signing: ${SIGNING_MODE}"
             echo "- Server: ${SERVER_MODE:-tidak diketahui}"
+            echo "- Integrasi: ${INTEGRATIONS:-tidak diketahui}"
             echo "- APK: \`Nuvio-arm64-v8a.apk\` ($(stat -c%s "${RUNNER_TEMP}/Nuvio-arm64-v8a.apk") byte)"
             echo "- SHA-256: \`$(sha256sum "${RUNNER_TEMP}/Nuvio-arm64-v8a.apk" | cut -d' ' -f1)\`"
           } >> "$GITHUB_STEP_SUMMARY"
