@@ -1,0 +1,22 @@
+name: Assemble Trail Zip (temporary)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Reassemble zip
+        run: |
+          cat nuvio.zip.part* | base64 --decode > NuvioMobile-1.0.1-trail-network.zip
+          echo "4534543c5157fa098acb2a28e6c574d64b2d0c4d28b59558179781fa3c1fbfcd  NuvioMobile-1.0.1-trail-network.zip" | sha256sum -c -
+          rm -f nuvio.zip.part* NuvioMobile-1.0.1.zip
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Update NuvioMobile source: Subtitle Trail + Network Shortcuts"
+          git push
