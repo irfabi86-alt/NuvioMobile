@@ -1,0 +1,23 @@
+name: Assemble source zip
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify
+        run: |
+          cat nuvio.zip.part* | base64 -d > NuvioMobile-1.0.1.zip.new
+          echo "4ef44f5802432244d1dd4d3c4f0ffa06d1464d77bf5ee2108eef77df6fb7fccc  NuvioMobile-1.0.1.zip.new" | sha256sum -c -
+          mv NuvioMobile-1.0.1.zip.new NuvioMobile-1.0.1.zip
+          rm -f nuvio.zip.part*
+      - name: Commit assembled zip
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Update source zip with title logo watermark patch"
+          git push
