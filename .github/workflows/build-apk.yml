@@ -182,6 +182,9 @@ jobs:
           if [ -z "$INTEGRATIONS" ]; then
             echo "::warning::Tidak ada secret integrasi (Trakt/Simkl/MDBList/Premiumize/TMDB). Fitur connect integrasi akan nonaktif di APK ini."
           fi
+          # IntroDB (skip intro/outro/recap): API publik tanpa key untuk membaca.
+          sed -i -E "/^[[:space:]]*INTRODB_API_URL[[:space:]]*=/d" local.properties
+          printf '%s=%s\n' "INTRODB_API_URL" "https://api.introdb.app" >> local.properties
           keystore="${RUNNER_TEMP}/signing.jks"
           if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ]; then
             if [ -z "${LOCAL_PROPERTIES_BASE64:-}" ]; then
