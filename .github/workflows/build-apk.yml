@@ -156,6 +156,7 @@ jobs:
           MDBLIST_CLIENT_ID: ${{ secrets.MDBLIST_CLIENT_ID }}
           PREMIUMIZE_CLIENT_ID: ${{ secrets.PREMIUMIZE_CLIENT_ID }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}
         run: |
           set -euo pipefail
           if [ -n "${LOCAL_PROPERTIES_BASE64:-}" ]; then
@@ -168,7 +169,7 @@ jobs:
           # Konfigurasi integrasi dari GitHub Secrets (kosong = fitur integrasi itu nonaktif).
           # Nilai tidak pernah dicetak ke log; ringkasan hanya menyebut nama yang terpasang.
           INTEGRATIONS=""
-          for key in TRAKT_CLIENT_ID TRAKT_CLIENT_SECRET SIMKL_CLIENT_ID MDBLIST_CLIENT_ID PREMIUMIZE_CLIENT_ID TMDB_API_KEY; do
+          for key in TRAKT_CLIENT_ID TRAKT_CLIENT_SECRET SIMKL_CLIENT_ID MDBLIST_CLIENT_ID PREMIUMIZE_CLIENT_ID TMDB_API_KEY OMDB_API_KEY; do
             value="${!key:-}"
             if [ -n "$value" ]; then
               # Hapus baris lama dengan kunci yang sama supaya tidak dobel.
