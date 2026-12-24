@@ -1,0 +1,26 @@
+name: Assemble NuvioMobile zip (temporary)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble zip from base64 parts
+        run: |
+          cat nuvio-part-*.b64 | base64 -d > NuvioMobile-1.0.1.zip.new
+          echo "size: $(stat -c%s NuvioMobile-1.0.1.zip.new)"
+          sha256sum NuvioMobile-1.0.1.zip.new
+          test "$(stat -c%s NuvioMobile-1.0.1.zip.new)" = "62311104"
+          echo "5fd274f7d9c847dc411c91a6fd016ffa594cba7384e04d98a7a56d7ab3a88cae  NuvioMobile-1.0.1.zip.new" | sha256sum -c -
+          mv NuvioMobile-1.0.1.zip.new NuvioMobile-1.0.1.zip
+          rm -f nuvio-part-*.b64
+      - name: Commit assembled zip
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Update NuvioMobile source from Claude (title logo / subtitle)"
+          git push
